@@ -1,59 +1,15 @@
 # Kernpro
 
-This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 19.2.4.
+Kernpro is the repository powering Stefan Kern's personal portfolio platform ([kern.pro](https://kern.pro)) alongside open-source UI libraries developed for it.
 
-## Development server
+### Purpose & What This Project Does
 
-To start a local development server, run:
+The core objective of this project is to present a comprehensive, interactive professional profile and showcase personal work, experience, and competencies to clients, recruiters, and collaborators:
 
-```bash
-ng serve
-```
+- **Professional Portfolio & Biography**: Documents career milestones, formal education, and professional evolution through a detailed chronological timeline and downloadable resume.
+- **Interactive Competency Showcase**: Visualizes key proficiencies and domains of expertise through an interactive word cloud, allowing visitors to explore skills dynamically and learn about project capabilities.
+- **Multilingual Presentation**: Offers a fully localized experience in both English and German to accommodate international and local audiences seamlessly.
+- **Media & Visual Presence**: Features personal photo galleries, milestones, and direct contact options for project inquiries and professional networking.
+- **Reusable Open-Source Components**: Houses and maintains standalone packages extracted from the platform, notably `@kernpro/angular-wordcloud`, making the interactive visual components available for broader community use.
 
-Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
-
-## Code scaffolding
-
-Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
-
-```bash
-ng generate component component-name
-```
-
-For a complete list of available schematics (such as `components`, `directives`, or `pipes`), run:
-
-```bash
-ng generate --help
-```
-
-## Building
-
-To build the project run:
-
-```bash
-ng build
-```
-
-This will compile your project and store the build artifacts in the `dist/` directory. By default, the production build optimizes your application for performance and speed.
-
-## Running unit tests
-
-To execute unit tests with the [Karma](https://karma-runner.github.io) test runner, use the following command:
-
-```bash
-ng test
-```
-
-## Running end-to-end tests
-
-For end-to-end (e2e) testing, run:
-
-```bash
-ng e2e
-```
-
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
-
-## Additional Resources
-
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
+Overall, the repository serves as the central hub for presenting Stefan Kern's work, providing visitors with an authentic, engaging overview of skills and professional achievements.
