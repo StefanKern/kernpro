@@ -1,32 +1,31 @@
 import { Injectable, inject } from '@angular/core';
 import { FirebaseApp } from '@angular/fire/app';
-import {
-  getAI,
-  getGenerativeModel,
-  GenerativeModel,
-  FunctionDeclarationsTool,
-  ObjectSchema,
-  Schema,
-} from '@angular/fire/ai';
-import { SkillService } from './skill.service';
-import { SkillCategory, SkillWord, SkillSearchResult } from './skill.service';
+import { getAI, getGenerativeModel, GenerativeModel, Schema } from '@angular/fire/ai';
+import { SkillService, SkillCategory, SkillLevel, SkillWord } from './skill.service';
 
 export interface AiSkillResponse {
   skills: SkillWord[];
   explanation?: string;
   translationKey?: string;
-  translationParams?: { [key: string]: string };
+  translationParams?: Record<string, string>;
 }
 
 export interface TranslationResponse {
   translationKey: string;
-  translationParams?: { [key: string]: string };
+  translationParams?: Record<string, string>;
 }
 
 export interface SimilarSkillsResponse {
   skills: SkillWord[];
   translationKey: string;
-  translationParams?: { [key: string]: string };
+  translationParams?: Record<string, string>;
+}
+
+interface StructuredSkillResponse {
+  matchedSkills?: string[];
+  translationKey?: string;
+  requestedSkill?: string;
+  explanation?: string;
 }
 
 @Injectable({
@@ -38,99 +37,229 @@ export class AiSkillService {
   private readonly model: GenerativeModel;
 
   constructor() {
-    // Define the skill search tool for Vertex AI
-    const skillSearchToolSet: FunctionDeclarationsTool = {
-      functionDeclarations: [
-        {
-          name: 'getSkillsByCategory',
-          description:
-            'Get skills that belong to a specific category or technology domain (e.g., web technologies, programming languages, tools, etc.)',
-          parameters: Schema.object({
-            properties: {
-              category: Schema.string({
-                description:
-                  "The category or domain to filter skills by (e.g., 'web technologies', 'programming languages', 'development tools', 'frontend', 'backend', 'styling', 'version control')",
-              }),
-            },
-            required: ['category'],
-          }) as ObjectSchema,
-        },
-        {
-          name: 'getSkillsByLevel',
-          description:
-            'Get skills that match a specific proficiency level (beginner, intermediate, advanced, expert, master)',
-          parameters: Schema.object({
-            properties: {
-              level: Schema.string({
-                description:
-                  "The skill level to filter by. Must be one of: 'beginner', 'intermediate', 'advanced', 'expert', 'master'",
-              }),
-            },
-            required: ['level'],
-          }) as ObjectSchema,
-        },
-        {
-          name: 'getAllSkills',
-          description: 'Get all available skills in the skill set',
-        },
-        {
-          name: 'searchSkillsByText',
-          description: 'Search for skills that contain specific text or keywords',
-          parameters: Schema.object({
-            properties: {
-              searchText: Schema.string({
-                description: 'The text or keyword to search for in skill names',
-              }),
-            },
-            required: ['searchText'],
-          }) as ObjectSchema,
-        },
-        {
-          name: 'explainNoResults',
-          description:
-            "Provide a human explanation when a search query doesn't match any skills or when the query is unclear/gibberish",
-          parameters: Schema.object({
-            properties: {
-              query: Schema.string({
-                description: "The original user query that didn't yield results",
-              }),
-              reason: Schema.string({
-                description:
-                  "The reason why no results were found (e.g., 'skill not in portfolio', 'unclear query', 'gibberish input')",
-              }),
-            },
-            required: ['query', 'reason'],
-          }) as ObjectSchema,
-        },
-        {
-          name: 'findSimilarSkills',
-          description:
-            'Find skills in the portfolio that are similar or related to the requested skill/technology, and provide an intelligent explanation about alternatives',
-          parameters: Schema.object({
-            properties: {
-              requestedSkill: Schema.string({
-                description: "The skill or technology the user asked about that's not in the portfolio",
-              }),
-              skillCategory: Schema.string({
-                description:
-                  "The category of the requested skill (e.g., 'programming language', 'frontend framework', 'database', 'cloud platform', etc.)",
-              }),
-            },
-            required: ['requestedSkill', 'skillCategory'],
-          }) as ObjectSchema,
-        },
-      ],
-    };
-
     // Initialize Firebase AI
     const ai = getAI(this.firebaseApp);
     const systemInstruction = this.generateSystemInstruction();
 
-    this.model = getGenerativeModel(ai, {
-      model: 'gemini-2.5-flash',
-      systemInstruction: systemInstruction,
-      tools: [skillSearchToolSet],
+    const responseSchema = Schema.object({
+      properties: {
+        matchedSkills: Schema.array({
+          description:
+            'Names of skills from the available portfolio that match the user query. Must match the exact text of available skills.',
+          items: Schema.string(),
+        }),
+        translationKey: Schema.enumString({
+          enum: [
+            'NONE',
+            'NO_EXPERIENCE_WITH_SKILL',
+            'UNCLEAR_QUERY',
+            'GIBBERISH_INPUT',
+            'NO_MATCHING_SKILLS',
+            'PROGRAMMING_FALLBACK',
+            'FRONTEND_FALLBACK',
+            'BACKEND_FALLBACK',
+            'STYLING_FALLBACK',
+            'TOOLS_FALLBACK',
+            'AI_FALLBACK',
+            'AUTOMATION_FALLBACK',
+            'DEFAULT_FALLBACK',
+          ],
+          description:
+            'Set to NONE if matching skills are found in the portfolio. If the requested technology is not in the portfolio, choose the appropriate FALLBACK key (e.g. FRONTEND_FALLBACK for React/Vue, PROGRAMMING_FALLBACK for Java/Rust/Go, BACKEND_FALLBACK for SQL/Django, TOOLS_FALLBACK for Docker/K8s, etc.). For unclear or gibberish input, use UNCLEAR_QUERY or GIBBERISH_INPUT.',
+        }),
+        requestedSkill: Schema.string({
+          description:
+            'The specific technology name the user asked about that is NOT in the portfolio (for fallback messaging, e.g., "React", "Java", "Docker").',
+        }),
+        explanation: Schema.string({
+          description: 'Optional friendly explanation of the match or recommendation.',
+        }),
+      },
+      optionalProperties: ['requestedSkill', 'explanation'],
     });
+
+    this.model = getGenerativeModel(ai, {
+      model: 'gemini-3.8-flash',
+      systemInstruction: systemInstruction,
+      generationConfig: {
+        responseMimeType: 'application/json',
+        responseSchema: responseSchema,
+      },
+    });
+  }
+
+  /**
+   * AI-powered skill search using natural language queries and structured JSON response
+   * @param query Natural language query like "web technologies", "programming skills", "React", etc.
+   */
+  async searchSkills(query: string): Promise<AiSkillResponse> {
+    try {
+      const result = await this.model.generateContent(query);
+      const responseText = result.response.text();
+      const parsed = JSON.parse(responseText) as StructuredSkillResponse;
+
+      const translationKey =
+        parsed.translationKey && parsed.translationKey !== 'NONE' ? parsed.translationKey : undefined;
+
+      if (translationKey) {
+        const translationParams = this.buildTranslationParams(translationKey, query, parsed.requestedSkill);
+        let skills = this.resolveSkillsByNames(parsed.matchedSkills);
+        if (skills.length === 0) {
+          skills = this.getFallbackSkillsForKey(translationKey);
+        }
+        return {
+          skills,
+          translationKey,
+          translationParams,
+          explanation: parsed.explanation,
+        };
+      }
+
+      let matchedSkills = this.resolveSkillsByNames(parsed.matchedSkills);
+      if (matchedSkills.length === 0) {
+        matchedSkills = this.matchSkillsByCategoryQuery(query);
+        if (matchedSkills.length === 0) {
+          matchedSkills = this.skillService.searchSkillsByText(query);
+          if (matchedSkills.length === 0) {
+            matchedSkills = this.skillService.getAllSkills();
+          }
+        }
+      }
+
+      return {
+        skills: matchedSkills,
+        explanation: parsed.explanation,
+      };
+    } catch (error) {
+      console.error('AI search failed, falling back to simple search:', error);
+      // Try category match first (e.g. "frontend", "programming", "backend", etc.)
+      const categorySkills = this.matchSkillsByCategoryQuery(query);
+      if (categorySkills.length > 0) {
+        return { skills: categorySkills };
+      }
+
+      // Try text match
+      const fallbackResults = this.skillService.searchSkillsByText(query);
+      if (fallbackResults.length > 0) {
+        return { skills: fallbackResults };
+      }
+
+      // Fall back to finding similar or alternative skills
+      const similarSkillsResult = this.findSimilarSkills(query, 'general');
+      return {
+        skills: similarSkillsResult.skills,
+        translationKey: similarSkillsResult.translationKey,
+        translationParams: similarSkillsResult.translationParams,
+      };
+    }
+  }
+
+  /**
+   * Match skills when the query refers to a known portfolio category or related domain term
+   */
+  private matchSkillsByCategoryQuery(query: string): SkillWord[] {
+    const q = query.toLowerCase();
+    const queryToCategories: Record<string, SkillCategory[]> = {
+      frontend: ['frontend', 'styling'],
+      web: ['frontend', 'styling'],
+      programming: ['programming'],
+      programmieren: ['programming'],
+      sprache: ['programming'],
+      backend: ['backend'],
+      server: ['backend'],
+      styling: ['styling'],
+      design: ['styling'],
+      css: ['styling'],
+      tool: ['tools'],
+      werkzeug: ['tools'],
+      ai: ['ai'],
+      ki: ['ai'],
+      'künstliche intelligenz': ['ai'],
+      artificial: ['ai'],
+      automation: ['automation'],
+      automatisierung: ['automation'],
+      workflow: ['automation'],
+    };
+
+    const matchedCategories = new Set<SkillCategory>();
+    for (const [keyword, categories] of Object.entries(queryToCategories)) {
+      if (q.includes(keyword)) {
+        for (const cat of categories) {
+          matchedCategories.add(cat);
+        }
+      }
+    }
+
+    if (matchedCategories.size > 0) {
+      return this.skillService.getSkillsByCategories([...matchedCategories]);
+    }
+    return [];
+  }
+
+  /**
+   * Resolve skill names returned by the model to portfolio SkillWord objects
+   */
+  private resolveSkillsByNames(names?: string[]): SkillWord[] {
+    if (!names || names.length === 0) {
+      return [];
+    }
+    const allSkills = this.skillService.getAllSkills();
+    const normalizedNames = new Set(names.map((n) => n.trim().toLowerCase()));
+    return allSkills.filter((skill) => normalizedNames.has(skill.text.toLowerCase()));
+  }
+
+  /**
+   * Get alternative portfolio skills for fallback translation keys
+   */
+  private getFallbackSkillsForKey(translationKey: string): SkillWord[] {
+    switch (translationKey) {
+      case 'PROGRAMMING_FALLBACK':
+        return this.skillService.getSkillsByCategory('programming');
+      case 'FRONTEND_FALLBACK':
+        return this.skillService
+          .getAllSkills()
+          .filter((skill) => ['frontend', 'programming', 'styling'].includes(skill.category));
+      case 'BACKEND_FALLBACK':
+        return this.skillService.getAllSkills().filter((skill) => ['backend', 'programming'].includes(skill.category));
+      case 'STYLING_FALLBACK':
+        return this.skillService.getSkillsByCategory('styling');
+      case 'TOOLS_FALLBACK':
+        return this.skillService.getSkillsByCategory('tools');
+      case 'AI_FALLBACK':
+        return this.skillService.getSkillsByCategory('ai');
+      case 'AUTOMATION_FALLBACK':
+        return this.skillService.getSkillsByCategory('automation');
+      default:
+        return [];
+    }
+  }
+
+  /**
+   * Build translation parameters for the localized response template
+   */
+  private buildTranslationParams(
+    translationKey: string,
+    query: string,
+    requestedSkill?: string
+  ): Record<string, string> {
+    const skill = requestedSkill?.trim() || query;
+    const skillsByCategory = this.skillService
+      .getAvailableCategories()
+      .map(
+        (category: SkillCategory) =>
+          `${category}: ${this.skillService
+            .getSkillsByCategory(category)
+            .map((s: SkillWord) => s.text)
+            .join(', ')}`
+      )
+      .join(' | ');
+
+    return {
+      skill,
+      query,
+      skillsByCategory,
+      categories: this.skillService.getAvailableCategories().join(', '),
+    };
   }
 
   /**
@@ -146,58 +275,65 @@ export class AiSkillService {
       })
       .join('\n');
 
-    // Generate skill level examples
-    const skillLevels = ['beginner', 'intermediate', 'advanced', 'expert', 'master'];
+    const skillLevels: SkillLevel[] = ['beginner', 'intermediate', 'advanced', 'expert', 'master'];
     const skillsByLevel = skillLevels
       .map((level) => {
-        const skills = this.skillService.getSkillsByLevel(level as any);
+        const skills = this.skillService.getSkillsByLevel(level);
         const skillNames = skills.map((s) => s.text).join(', ');
         return `    - ${this.capitalizeFirst(level)}: ${skillNames}`;
       })
       .join('\n');
 
-    // Generate common query variations for each category
-    const queryMappings: { [key in SkillCategory]?: string[] } = {
-      frontend: ['web technologies', 'frontend'],
-      programming: ['programming skills', 'languages'],
-      tools: ['development tools', 'project management'],
-      styling: ['styling', 'design', 'CSS'],
-      backend: ['backend', 'server'],
-      ai: ['AI', 'artificial intelligence', 'machine learning', 'generative AI'],
-      automation: ['automation', 'workflow'],
-    };
+    return `You are an intelligent skill categorization assistant for a developer's portfolio.
+You analyze natural language queries about skills, technology categories, proficiency levels, and development domains, and return a structured JSON response.
 
-    const categoryExamples = this.skillService
-      .getAvailableCategories()
-      .map((category) => {
-        const variations = queryMappings[category] || [category];
-        return `    - "${variations.join('" or "')}" → ${this.capitalizeFirst(category)} skills`;
-      })
-      .join('\n');
-
-    return `You are an intelligent skill categorization assistant for a developer's portfolio. 
-    You help users find relevant skills by understanding natural language queries about technology categories, skill types, proficiency levels, and programming domains.
-    
-    Available skills are organized by category:
+Available skills in the developer's portfolio by category:
 ${skillsByCategory}
-    
-    Skills are also organized by proficiency level:
+
+Available skills in the developer's portfolio by proficiency level:
 ${skillsByLevel}
-    
-    When users ask about skill categories, interpret their intent and map to the appropriate skills. Common query variations:
-${categoryExamples}
-    
-    When users ask about skill levels, use the getSkillsByLevel function with these levels:
-    - "beginner" or "basic" → Beginner skills
-    - "intermediate" → Intermediate skills  
-    - "advanced" → Advanced skills
-    - "expert" → Expert skills
-    - "master" → Master skills
-    
-    IMPORTANT: When users ask about specific technologies that are NOT in the available skill set:
-    1. If it's a specific technology (like C#, React, Python, etc.), use the findSimilarSkills function to suggest related skills and provide intelligent alternatives
-    2. If the query is unclear/gibberish, use the explainNoResults function
-    3. Only use explainNoResults for truly unclear queries, not for valid technologies that just aren't in the portfolio`;
+
+Instructions for output:
+1. When the user asks about a skill category (e.g., "frontend", "web technologies", "programming languages", "backend", "styling/css", "tools", "AI", "automation"):
+   - Set "matchedSkills" to the exact names of all portfolio skills in that category/domain.
+   - Set "translationKey" to "NONE".
+
+2. When the user asks about a skill level (e.g., "beginner", "intermediate", "advanced", "expert", "master"):
+   - Set "matchedSkills" to the exact names of all portfolio skills matching that level.
+   - Set "translationKey" to "NONE".
+
+3. When the user asks for all skills (e.g., "all skills", "everything you know"):
+   - Set "matchedSkills" to all skill names in the portfolio.
+   - Set "translationKey" to "NONE".
+
+4. When the user asks about a specific technology that IS in the portfolio (e.g., "Angular", "TypeScript", "Python", "C#", "Firebase", "n8n", etc.):
+   - Set "matchedSkills" to that skill (and closely related portfolio skills).
+   - Set "translationKey" to "NONE".
+
+5. When the user asks about a technology that is NOT in the portfolio:
+   - Identify the technology domain and select the appropriate fallback translationKey:
+     * Frontend framework/library (e.g., React, Vue, Svelte, Next.js) → "FRONTEND_FALLBACK"
+     * Programming language (e.g., Java, C++, Rust, Go, Swift, Kotlin, PHP, Ruby) → "PROGRAMMING_FALLBACK"
+     * Backend/database/API (e.g., SQL, PostgreSQL, MongoDB, GraphQL, Django, Spring, Express) → "BACKEND_FALLBACK"
+     * Styling/design (e.g., Tailwind, Sass, Less, UI/UX, Figma) → "STYLING_FALLBACK"
+     * DevOps/tools/cloud (e.g., Docker, Kubernetes, AWS, Azure, GCP, Jenkins, Terraform) → "TOOLS_FALLBACK"
+     * AI/ML (e.g., OpenAI, LangChain, PyTorch, TensorFlow, HuggingFace) → "AI_FALLBACK"
+     * Automation (e.g., Zapier, Make, Airflow) → "AUTOMATION_FALLBACK"
+     * Any other known technology not in portfolio → "NO_EXPERIENCE_WITH_SKILL"
+   - Set "requestedSkill" to the requested technology name.
+   - Set "matchedSkills" to the most relevant alternative skills from the portfolio (e.g., for React: ["Angular", "TypeScript", "HTML5", "CSS3"]).
+
+6. When the user query is gibberish or random typing (e.g., "asdfghjkl", "12345"):
+   - Set "translationKey" to "GIBBERISH_INPUT".
+   - Set "matchedSkills" to [].
+
+7. When the user query is vague, ambiguous, or unclear:
+   - Set "translationKey" to "UNCLEAR_QUERY".
+   - Set "matchedSkills" to [].
+
+8. When the query is a clear question but does not match any technology or domain:
+   - Set "translationKey" to "NO_MATCHING_SKILLS".
+   - Set "matchedSkills" to [].`;
   }
 
   /**
@@ -208,236 +344,13 @@ ${categoryExamples}
   }
 
   /**
-   * AI-powered skill search using natural language queries
-   * @param query Natural language query like "web technologies", "programming skills", etc.
-   */
-  async searchSkills(query: string): Promise<AiSkillResponse> {
-    try {
-      const chat = this.model.startChat();
-      let result = await chat.sendMessage(query);
-      const functionCalls = result.response.functionCalls();
-
-      if (functionCalls && functionCalls.length > 0) {
-        for (const functionCall of functionCalls) {
-          switch (functionCall.name) {
-            case 'getSkillsByCategory': {
-              const args = functionCall.args as { category: string };
-              const functionResult = this.getSkillsByCategoryQuery(args.category);
-              result = await chat.sendMessage([
-                {
-                  functionResponse: {
-                    name: functionCall.name,
-                    response: { skills: functionResult },
-                  },
-                },
-              ]);
-              break;
-            }
-            case 'getSkillsByLevel': {
-              const args = functionCall.args as { level: string };
-              const functionResult = this.skillService.getSkillsByLevel(args.level?.toLowerCase() as any);
-              result = await chat.sendMessage([
-                {
-                  functionResponse: {
-                    name: functionCall.name,
-                    response: { skills: functionResult },
-                  },
-                },
-              ]);
-              break;
-            }
-            case 'getAllSkills': {
-              const functionResult = this.skillService.getAllSkills();
-              result = await chat.sendMessage([
-                {
-                  functionResponse: {
-                    name: functionCall.name,
-                    response: { skills: functionResult },
-                  },
-                },
-              ]);
-              break;
-            }
-            case 'searchSkillsByText': {
-              const args = functionCall.args as { searchText: string };
-              const functionResult = this.skillService.searchSkillsByText(args.searchText);
-              result = await chat.sendMessage([
-                {
-                  functionResponse: {
-                    name: functionCall.name,
-                    response: { skills: functionResult },
-                  },
-                },
-              ]);
-              break;
-            }
-            case 'explainNoResults': {
-              const args = functionCall.args as {
-                query: string;
-                reason: string;
-              };
-              const explanation = this.generateNoResultsExplanation(args.query, args.reason);
-              return {
-                skills: [],
-                translationKey: explanation.translationKey,
-                translationParams: explanation.translationParams,
-              };
-            }
-            case 'findSimilarSkills': {
-              const args = functionCall.args as {
-                requestedSkill: string;
-                skillCategory: string;
-              };
-              const similarSkillsResult = this.findSimilarSkills(args.requestedSkill, args.skillCategory);
-              return {
-                skills: similarSkillsResult.skills,
-                translationKey: similarSkillsResult.translationKey,
-                translationParams: similarSkillsResult.translationParams,
-              };
-            }
-          }
-        }
-      }
-
-      // Parse the AI response to extract skills
-      const responseText = result.response.text();
-
-      // Try to extract skill names from the response
-      const allSkills = this.skillService.getAllSkills();
-      const mentionedSkills = allSkills.filter((skill) =>
-        responseText.toLowerCase().includes(skill.text.toLowerCase())
-      );
-
-      return {
-        skills: mentionedSkills.length > 0 ? mentionedSkills : this.skillService.getAllSkills(),
-      };
-    } catch (error) {
-      console.error('AI search failed, falling back to simple search:', error);
-      // Fallback to simple text search
-      const fallbackResults = this.skillService.searchSkillsByText(query);
-      if (fallbackResults.length === 0) {
-        // Try to find similar skills as a last resort
-        const similarSkillsResult = this.findSimilarSkills(query, 'general');
-        return {
-          skills: similarSkillsResult.skills,
-          translationKey: similarSkillsResult.translationKey,
-          translationParams: similarSkillsResult.translationParams,
-        };
-      }
-      return { skills: fallbackResults };
-    }
-  }
-
-  /**
-   * Get skills by category query (internal helper for AI)
-   */
-  private getSkillsByCategoryQuery(category: string): SkillWord[] {
-    const categoryLower = category.toLowerCase();
-
-    // Map query terms to our internal categories
-    const queryToCategories: { [key: string]: SkillCategory[] } = {
-      web: ['frontend', 'styling'],
-      tool: ['tools'],
-      development: ['tools'],
-      server: ['backend'],
-      style: ['styling'],
-      css: ['styling'],
-      design: ['styling'],
-      version: ['tools'],
-      'project management': ['tools'],
-      'artificial intelligence': ['ai'],
-      'machine learning': ['ai'],
-      generative: ['ai'],
-      workflow: ['automation'],
-    };
-
-    // Start with direct category matches
-    let targetCategories: SkillCategory[] = [];
-
-    // Check for direct category name matches
-    const availableCategories = this.skillService.getAvailableCategories();
-    const directMatch = availableCategories.find((cat) => categoryLower.includes(cat.toLowerCase()));
-    if (directMatch) {
-      targetCategories.push(directMatch);
-    }
-
-    // Check for query term matches
-    for (const [queryTerm, categories] of Object.entries(queryToCategories)) {
-      if (categoryLower.includes(queryTerm)) {
-        targetCategories.push(...categories);
-      }
-    }
-
-    // Special cases that map to multiple categories
-    if (categoryLower.includes('automation')) {
-      targetCategories.push('automation', 'ai');
-    }
-
-    // Remove duplicates
-    targetCategories = [...new Set(targetCategories)];
-
-    // If no specific categories found, return all skills
-    if (targetCategories.length === 0) {
-      return this.skillService.getAllSkills();
-    }
-
-    // Filter skills by categories
-    return this.skillService.getSkillsByCategories(targetCategories);
-  }
-
-  /**
-   * Generate a human-friendly explanation when search doesn't return results
-   */
-  private generateNoResultsExplanation(query: string, reason: string): TranslationResponse {
-    const skillsByCategory = this.skillService
-      .getAvailableCategories()
-      .map(
-        (category: SkillCategory) =>
-          `${category}: ${this.skillService
-            .getSkillsByCategory(category)
-            .map((s: SkillWord) => s.text)
-            .join(', ')}`
-      )
-      .join(' | ');
-
-    switch (reason) {
-      case 'skill not in portfolio':
-        return {
-          translationKey: 'NO_EXPERIENCE_WITH_SKILL',
-          translationParams: { skill: query, skillsByCategory },
-        };
-
-      case 'unclear query':
-        return {
-          translationKey: 'UNCLEAR_QUERY',
-          translationParams: {
-            query,
-            categories: this.skillService.getAvailableCategories().join(', '),
-          },
-        };
-
-      case 'gibberish input':
-        return {
-          translationKey: 'GIBBERISH_INPUT',
-          translationParams: { query },
-        };
-
-      default:
-        return {
-          translationKey: 'NO_MATCHING_SKILLS',
-          translationParams: { query, skillsByCategory },
-        };
-    }
-  }
-
-  /**
    * Find skills that are similar or related to the requested skill using category-based fallbacks
    */
   private findSimilarSkills(requestedSkill: string, skillCategory: string): SimilarSkillsResponse {
-    const category = skillCategory.toLowerCase();
+    const combined = `${requestedSkill} ${skillCategory}`.toLowerCase();
 
     // Category-based fallbacks - determine which category the skill belongs to
-    if (category.includes('programming') || category.includes('language')) {
+    if (combined.includes('programming') || combined.includes('language')) {
       const programmingSkills = this.skillService.getSkillsByCategory('programming');
       return {
         skills: programmingSkills,
@@ -447,11 +360,11 @@ ${categoryExamples}
     }
 
     if (
-      category.includes('frontend') ||
-      category.includes('framework') ||
-      category.includes('react') ||
-      category.includes('vue') ||
-      category.includes('svelte')
+      combined.includes('frontend') ||
+      combined.includes('framework') ||
+      combined.includes('react') ||
+      combined.includes('vue') ||
+      combined.includes('svelte')
     ) {
       const frontendSkills = this.skillService
         .getAllSkills()
@@ -464,10 +377,10 @@ ${categoryExamples}
     }
 
     if (
-      category.includes('backend') ||
-      category.includes('server') ||
-      category.includes('database') ||
-      category.includes('api')
+      combined.includes('backend') ||
+      combined.includes('server') ||
+      combined.includes('database') ||
+      combined.includes('api')
     ) {
       const backendSkills = this.skillService
         .getAllSkills()
@@ -480,10 +393,10 @@ ${categoryExamples}
     }
 
     if (
-      category.includes('styling') ||
-      category.includes('css') ||
-      category.includes('design') ||
-      category.includes('ui')
+      combined.includes('styling') ||
+      combined.includes('css') ||
+      combined.includes('design') ||
+      combined.includes('ui')
     ) {
       const stylingSkills = this.skillService.getSkillsByCategory('styling');
       return {
@@ -494,10 +407,10 @@ ${categoryExamples}
     }
 
     if (
-      category.includes('tool') ||
-      category.includes('build') ||
-      category.includes('bundler') ||
-      category.includes('dev')
+      combined.includes('tool') ||
+      combined.includes('build') ||
+      combined.includes('bundler') ||
+      combined.includes('dev')
     ) {
       const toolSkills = this.skillService.getSkillsByCategory('tools');
       return {
@@ -508,10 +421,10 @@ ${categoryExamples}
     }
 
     if (
-      category.includes('ai') ||
-      category.includes('artificial') ||
-      category.includes('machine learning') ||
-      category.includes('llm')
+      combined.includes('ai') ||
+      combined.includes('artificial') ||
+      combined.includes('machine learning') ||
+      combined.includes('llm')
     ) {
       const aiSkills = this.skillService.getSkillsByCategory('ai');
       return {
@@ -521,7 +434,7 @@ ${categoryExamples}
       };
     }
 
-    if (category.includes('automation') || category.includes('workflow') || category.includes('pipeline')) {
+    if (combined.includes('automation') || combined.includes('workflow') || combined.includes('pipeline')) {
       const automationSkills = this.skillService.getSkillsByCategory('automation');
       return {
         skills: automationSkills,
@@ -530,7 +443,7 @@ ${categoryExamples}
       };
     }
 
-    if (category.includes('cloud') || category.includes('deployment') || category.includes('infrastructure')) {
+    if (combined.includes('cloud') || combined.includes('deployment') || combined.includes('infrastructure')) {
       const cloudSkills = this.skillService
         .getAllSkills()
         .filter((skill) => ['backend', 'tools'].includes(skill.category));

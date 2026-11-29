@@ -214,7 +214,10 @@ export class SkillsComponent {
       }
 
       case 'DEFAULT_FALLBACK': {
-        const allSkills = this.skillService.getSkillsByCategoryAsString('automation');
+        const allSkills = this.skillService
+          .getAllSkills()
+          .map((s) => s.text)
+          .join(', ');
         return $localize`:@@ai.default-fallback:Ich habe keine Erfahrung mit ${
           params['skill'] || ''
         } in meinem aktuellen Skill-Set. Meine Expertise umfasst: ${allSkills}. Fragen Sie gerne nach diesen Bereichen!`;

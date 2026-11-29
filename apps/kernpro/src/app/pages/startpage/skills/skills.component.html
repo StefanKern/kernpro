@@ -21,6 +21,18 @@
           [disabled]="aiSearchLoading()"
         />
         <mat-icon matPrefix>psychology</mat-icon>
+        @if (aiQuery().length > 0 || aiResults().length > 0 || aiResponse().length > 0) {
+        <button
+          mat-icon-button
+          matSuffix
+          (click)="clearAiSearch()"
+          [disabled]="aiSearchLoading()"
+          i18n-title
+          title="Suche zurücksetzen"
+        >
+          <mat-icon>close</mat-icon>
+        </button>
+        }
         <button
           mat-icon-button
           matSuffix
