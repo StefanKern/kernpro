@@ -9,7 +9,7 @@
     "watch": "nx build kernpro --watch --configuration development",
     "test": "nx test",
     "serve:ssr:kernpro:de": "node dist/kernpro/server/de/server.mjs",
-    "serve:ssr:kernpro:en": "node dist/kernpro/server/en/server.mjs",
+    "serve:ssr:kernpro: en": "node dist/kernpro/server/en/server.mjs",
     "deploy": "firebase deploy",
     "extract-i18n": "nx extract-i18n kernpro",
     "i18n:merge": "xliffmerge --profile xliffmerge.json",

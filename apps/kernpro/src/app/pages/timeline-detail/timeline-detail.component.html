@@ -1,0 +1,29 @@
+<div class="timeline-detail">
+  <div class="container">
+    @if (item) {
+      <a class="back-link" (click)="goBack()">
+        <mat-icon>arrow_back</mat-icon>
+        <span i18n>Zurück zur Timeline</span>
+      </a>
+      <img [src]="item.logo" [alt]="item.alt" [class]="'timeline-detail-logo ' + transitionName" />
+      <div class="timeline-detail-content">
+        <span class="timeline-detail-time">{{ item.time }}</span><br />
+        <b class="timeline-detail-headline">{{ item.headline }}</b><br />
+        <span class="timeline-detail-company">{{ item.company }}</span><br />
+        <p class="timeline-detail-description">{{ item.description }}</p>
+        @if (item.roles) {
+          <div class="timeline-detail-roles">
+            @for (role of item.roles; track $index) {
+              <div class="timeline-role">
+                <span class="timeline-role-period">{{ role.period }}</span>
+                <span class="timeline-role-title">{{ role.title }}</span>
+              </div>
+            }
+          </div>
+        }
+      </div>
+    } @else {
+      <p i18n>Eintrag nicht gefunden.</p>
+    }
+  </div>
+</div>

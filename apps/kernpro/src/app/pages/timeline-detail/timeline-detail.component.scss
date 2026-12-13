@@ -1,0 +1,37 @@
+.timeline-detail {
+  padding: 2rem 0;
+
+  .container {
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 0 1rem;
+  }
+
+  .back-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    text-decoration: none;
+    color: inherit;
+    cursor: pointer;
+  }
+
+  .timeline-detail-logo {
+    max-width: 160px;
+    margin-bottom: 1.5rem;
+  }
+
+  .timeline-detail-time,
+  .timeline-detail-company {
+    display: block;
+    margin-bottom: 0.25rem;
+  }
+
+  .timeline-detail-headline {
+    font-size: 1.4rem;
+  }
+
+  .timeline-detail-roles {
+    margin-top: 1rem;
+  }
+}
